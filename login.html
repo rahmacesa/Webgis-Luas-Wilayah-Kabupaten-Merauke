@@ -3,66 +3,148 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Login Admin - WebGIS Kabupaten Merauke</title>
+  <title>Login WebGIS - Kabupaten Merauke</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
 </head>
 <body class="bg-slate-100 min-h-screen flex items-center justify-center p-4">
   <div class="bg-white rounded-2xl shadow-lg border border-slate-200 max-w-md w-full p-6 space-y-5">
     <div>
-      <h1 class="text-lg font-bold text-slate-900">Login Admin WebGIS Merauke</h1>
-      <p class="text-xs text-slate-500 mt-1">Masuk menggunakan akun Email &amp; Password yang terdaftar di Firebase Authentication.</p>
+      <h1 class="text-lg font-bold text-slate-900">Login WebGIS Merauke</h1>
+      <p class="text-xs text-slate-500 mt-1">Masuk menggunakan akun Warga atau Admin yang terdaftar di Firebase Authentication.</p>
     </div>
 
     <div id="error-box" class="hidden p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700"></div>
 
     <form id="form-login" class="space-y-4">
       <div>
-        <label class="block text-xs font-medium text-slate-700 mb-1">Email Admin</label>
-        <input type="email" id="email" required placeholder="admin@merauke.go.id" class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:outline-none">
+        <label class="block text-xs font-medium text-slate-700 mb-1">Email</label>
+        <input type="email" id="email" required placeholder="warga@gmail.com atau admin@gmail.com" class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:outline-none">
       </div>
       <div>
         <label class="block text-xs font-medium text-slate-700 mb-1">Password</label>
-        <input type="password" id="password" required class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:outline-none">
+        <input type="password" id="password" required placeholder="Minimal 6 karakter" class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:outline-none">
       </div>
-      <button type="submit" id="btn-login" class="w-full py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">Masuk</button>
+      <div class="space-y-2">
+        <button type="submit" id="btn-login" class="w-full py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">Masuk</button>
+        <button type="button" id="btn-register-warga" class="w-full py-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-semibold border border-slate-300">Daftar Akun Warga</button>
+      </div>
     </form>
 
     <div class="pt-3 border-t border-slate-100 text-xs text-slate-500 space-y-1">
-      <p><strong>Catatan:</strong> Pastikan akun email admin sudah dibuat di menu <em>Authentication &rarr; Users</em> pada Firebase Console.</p>
-      <p class="pt-2"><a href="index.html" class="text-emerald-600 hover:underline">&larr; Kembali ke Peta Publik</a> | <a href="laporan.html" class="text-sky-600 hover:underline">Kirim Laporan Warga</a></p>
+      <p><strong>Catatan:</strong> Pendaftaran baru otomatis mendapat peran <strong>warga</strong>. Peran <strong>admin</strong> diatur pada koleksi Firestore <code>users/{uid}</code>.</p>
+      <p class="pt-2"><a href="index.html" class="text-emerald-600 hover:underline">← Kembali ke Peta</a> | <a href="laporan.html" class="text-sky-600 hover:underline">Laporan Warga</a></p>
     </div>
   </div>
 
   <script type="module">
-    import { auth } from "./firebase-config.js";
-    import { signInWithEmailAndPassword, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
+    import { auth, db } from "./firebase-config.js";
+    import {
+      signInWithEmailAndPassword,
+      createUserWithEmailAndPassword,
+      onAuthStateChanged
+    } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
+    import {
+      doc,
+      getDoc,
+      setDoc,
+      serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
 
-    onAuthStateChanged(auth, (user) => {
-      if (user) {
-        window.location.href = "admin.html";
+    const errorBox = document.getElementById("error-box");
+    const btnLogin = document.getElementById("btn-login");
+    const btnRegisterWarga = document.getElementById("btn-register-warga");
+    let isRedirecting = false;
+
+    function showError(msg) {
+      errorBox.textContent = msg;
+      errorBox.classList.remove("hidden");
+    }
+
+    function hideError() {
+      errorBox.textContent = "";
+      errorBox.classList.add("hidden");
+    }
+
+    function setLoading(loading, mode = "login") {
+      btnLogin.disabled = loading;
+      btnRegisterWarga.disabled = loading;
+      btnLogin.textContent = loading && mode === "login" ? "Memeriksa..." : "Masuk";
+      btnRegisterWarga.textContent = loading && mode === "register" ? "Mendaftarkan..." : "Daftar Akun Warga";
+    }
+
+    async function resolveRole(user) {
+      const ref = doc(db, "users", user.uid);
+      const snap = await getDoc(ref);
+      if (snap.exists() && snap.data().role) {
+        return snap.data().role;
+      }
+      await setDoc(ref, {
+        email: user.email || "",
+        role: "warga",
+        createdAt: serverTimestamp()
+      }, { merge: true });
+      return "warga";
+    }
+
+    async function goByRole(user) {
+      if (isRedirecting) return;
+      const role = await resolveRole(user);
+      isRedirecting = true;
+      window.location.href = role === "admin" ? "admin.html" : "index.html";
+    }
+
+    onAuthStateChanged(auth, async (user) => {
+      if (!user) return;
+      try {
+        await goByRole(user);
+      } catch (err) {
+        isRedirecting = false;
+        setLoading(false);
+        showError("Gagal memeriksa peran akun: " + err.message);
       }
     });
 
-    const errorBox = document.getElementById("error-box");
-
     document.getElementById("form-login").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const btn = document.getElementById("btn-login");
-      btn.disabled = true;
-      btn.textContent = "Memeriksa...";
-      errorBox.classList.add("hidden");
-
+      hideError();
+      setLoading(true, "login");
       const email = document.getElementById("email").value.trim();
       const password = document.getElementById("password").value;
 
       try {
-        await signInWithEmailAndPassword(auth, email, password);
-        window.location.href = "admin.html";
+        const cred = await signInWithEmailAndPassword(auth, email, password);
+        await goByRole(cred.user);
       } catch (err) {
-        errorBox.textContent = "Login gagal: " + err.message;
-        errorBox.classList.remove("hidden");
-        btn.disabled = false;
-        btn.textContent = "Masuk";
+        isRedirecting = false;
+        showError("Login gagal: " + err.message);
+        setLoading(false);
+      }
+    });
+
+    btnRegisterWarga.addEventListener("click", async () => {
+      hideError();
+      const email = document.getElementById("email").value.trim();
+      const password = document.getElementById("password").value;
+
+      if (!email || !password) {
+        showError("Masukkan email dan password untuk mendaftar akun warga.");
+        return;
+      }
+
+      setLoading(true, "register");
+      try {
+        const cred = await createUserWithEmailAndPassword(auth, email, password);
+        await setDoc(doc(db, "users", cred.user.uid), {
+          email: cred.user.email || email,
+          role: "warga",
+          createdAt: serverTimestamp()
+        }, { merge: true });
+        isRedirecting = true;
+        window.location.href = "index.html";
+      } catch (err) {
+        isRedirecting = false;
+        showError("Pendaftaran gagal: " + err.message);
+        setLoading(false);
       }
     });
   </script>

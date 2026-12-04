@@ -93,6 +93,16 @@
         .btn-data { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; }
         .btn-report { background: #0284c7; color: #ffffff; }
         .btn-login { background: #059669; color: #ffffff; }
+        .btn-logout { background: #dc2626; color: #ffffff; }
+        .user-pill {
+            font-size: 11px;
+            font-weight: 600;
+            padding: 5px 10px;
+            border-radius: 999px;
+            background: #1e293b;
+            color: #cbd5e1;
+            border: 1px solid #334155;
+        }
         #map-wrapper {
             position: relative;
             flex: 1;
@@ -166,9 +176,12 @@
                 <p class="nav-sub" id="nav-summary">Memuat data distrik dari Firebase Firestore...</p>
             </div>
             <div class="nav-actions">
+                <span id="user-role-badge" class="user-pill">Pengunjung</span>
                 <button type="button" id="toggle-drawer-btn" class="nav-btn btn-data">Data Luas Distrik</button>
                 <a href="laporan.html" class="nav-btn btn-report">Laporan Warga</a>
-                <a href="login.html" class="nav-btn btn-login">Login / Admin</a>
+                <a href="admin.html" id="nav-admin-link" class="nav-btn btn-data admin-only" style="display:none;">Panel Admin</a>
+                <a href="login.html" id="nav-login-link" class="nav-btn btn-login">Login / Daftar</a>
+                <button type="button" id="btn-logout-warga" class="nav-btn btn-logout" style="display:none;">Keluar</button>
             </div>
         </header>
 
@@ -183,7 +196,7 @@
             <aside id="district-drawer">
                 <div class="drawer-head">
                     <span>Daftar Luas Distrik (Firestore)</span>
-                    <button type="button" id="close-drawer-btn" style="border:none;background:none;font-size:16px;cursor:pointer;color:#64748b;">&times;</button>
+                    <button type="button" id="close-drawer-btn" style="border:none;background:none;font-size:16px;cursor:pointer;color:#64748b;">×</button>
                 </div>
                 <div class="drawer-search">
                     <input type="text" id="drawer-search-input" placeholder="Cari nama distrik...">
@@ -209,8 +222,9 @@
         <script src="./resources/qgis2web.js"></script>
 
         <script type="module">
-        import { db, INITIAL_DISTRIK } from "./firebase-config.js";
-        import { collection, getDocs, doc, setDoc } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+        import { auth, db, INITIAL_DISTRIK } from "./firebase-config.js";
+        import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
+        import { collection, getDocs, doc, getDoc, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
 
         let dbDistricts = [];
         const drawer = document.getElementById('district-drawer');
@@ -220,11 +234,79 @@
         const listEl = document.getElementById('drawer-list');
         const summaryEl = document.getElementById('nav-summary');
 
+        const roleBadge = document.getElementById('user-role-badge');
+        const adminLink = document.getElementById('nav-admin-link');
+        const loginLink = document.getElementById('nav-login-link');
+        const logoutBtn = document.getElementById('btn-logout-warga');
+
         toggleBtn.addEventListener('click', () => drawer.classList.toggle('open'));
         closeBtn.addEventListener('click', () => drawer.classList.remove('open'));
 
         function formatKm2(val) {
             return Number(val || 0).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        }
+
+        function applyRoleUI(user, role) {
+            const adminElements = document.querySelectorAll('.admin-only');
+
+            if (!user) {
+                if (roleBadge) roleBadge.textContent = 'Pengunjung';
+                if (loginLink) loginLink.style.display = 'inline-flex';
+                if (logoutBtn) logoutBtn.style.display = 'none';
+                if (adminLink) adminLink.style.display = 'none';
+                adminElements.forEach(el => { el.style.display = 'none'; });
+                return;
+            }
+
+            if (roleBadge) {
+                roleBadge.textContent = `${user.email} • ${role.toUpperCase()}`;
+            }
+            if (loginLink) loginLink.style.display = 'none';
+            if (logoutBtn) logoutBtn.style.display = 'inline-flex';
+
+            if (role === 'admin') {
+                if (adminLink) adminLink.style.display = 'inline-flex';
+                adminElements.forEach(el => { el.style.display = 'inline-flex'; });
+            } else {
+                // Peran warga: sembunyikan akses admin
+                if (adminLink) adminLink.style.display = 'none';
+                adminElements.forEach(el => { el.style.display = 'none'; });
+            }
+        }
+
+        async function getOrInitRole(user) {
+            const userRef = doc(db, "users", user.uid);
+            const snap = await getDoc(userRef);
+            if (snap.exists() && snap.data().role) {
+                return snap.data().role;
+            }
+            await setDoc(userRef, {
+                email: user.email || "",
+                role: "warga",
+                createdAt: serverTimestamp()
+            }, { merge: true });
+            return "warga";
+        }
+
+        onAuthStateChanged(auth, async (user) => {
+            if (!user) {
+                applyRoleUI(null, "pengunjung");
+                return;
+            }
+            try {
+                const role = await getOrInitRole(user);
+                applyRoleUI(user, role);
+            } catch (err) {
+                console.error("Gagal memuat role:", err);
+                applyRoleUI(user, "warga");
+            }
+        });
+
+        if (logoutBtn) {
+            logoutBtn.addEventListener('click', async () => {
+                await signOut(auth);
+                window.location.href = "login.html";
+            });
         }
 
         function renderDrawer(filterText) {
@@ -242,9 +324,9 @@
                 <div class="drawer-item" data-nama="${d.nama_distrik}">
                     <div>
                         <strong>Distrik ${d.nama_distrik}</strong>
-                        <small>Kode ${d.kode_wilayah} &bull; ${d.jml_kampung} Kampung, ${d.jml_kelurahan} Kel.</small>
+                        <small>Kode ${d.kode_wilayah} • ${d.jml_kampung} Kampung, ${d.jml_kelurahan} Kel.</small>
                     </div>
-                    <span class="drawer-area">${formatKm2(d.luas_km2)} km&sup2;</span>
+                    <span class="drawer-area">${formatKm2(d.luas_km2)} km²</span>
                 </div>
             `).join('');
 
@@ -269,7 +351,6 @@
                 const colRef = collection(db, "distrik");
                 let snap = await getDocs(colRef);
 
-                // Jika koleksi distrik masih kosong, isi otomatis 22 data awal dari SQL lama
                 if (snap.empty) {
                     for (const item of INITIAL_DISTRIK) {
                         const docId = item.kode_wilayah.replace(/\./g, "_");

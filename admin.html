@@ -10,7 +10,7 @@
   <header class="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between">
     <div>
       <h1 class="text-base font-bold text-slate-900">Dashboard Admin WebGIS Merauke</h1>
-      <p class="text-xs text-slate-500" id="admin-email">Memeriksa sesi login...</p>
+      <p class="text-xs text-slate-500" id="admin-email">Memeriksa sesi login & hak akses admin...</p>
     </div>
     <div class="flex items-center gap-3 text-xs font-semibold">
       <a href="index.html" class="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700">Lihat Peta</a>
@@ -18,7 +18,7 @@
     </div>
   </header>
 
-  <main class="max-w-6xl mx-auto p-6 space-y-6">
+  <main id="admin-content" class="max-w-6xl mx-auto p-6 space-y-6 hidden">
     <!-- Form Tambah / Edit -->
     <section class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
       <div class="flex items-center justify-between mb-3">
@@ -90,18 +90,46 @@
   <script type="module">
     import { auth, db } from "./firebase-config.js";
     import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
-    import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+    import {
+      collection,
+      getDocs,
+      getDoc,
+      addDoc,
+      updateDoc,
+      deleteDoc,
+      doc
+    } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
 
     let cachedDistrik = [];
+    let isAuthorizedAdmin = false;
 
-    onAuthStateChanged(auth, (user) => {
+    const adminContent = document.getElementById("admin-content");
+    const adminEmailEl = document.getElementById("admin-email");
+
+    onAuthStateChanged(auth, async (user) => {
       if (!user) {
         window.location.href = "login.html";
         return;
       }
-      document.getElementById("admin-email").textContent = "Login sebagai: " + user.email;
-      loadDistrik();
-      loadLaporan();
+
+      try {
+        const snap = await getDoc(doc(db, "users", user.uid));
+        const role = snap.exists() && snap.data().role ? snap.data().role : "warga";
+
+        if (role !== "admin") {
+          alert("Akses ditolak: halaman ini khusus untuk Admin.");
+          window.location.href = "index.html";
+          return;
+        }
+
+        isAuthorizedAdmin = true;
+        adminEmailEl.textContent = "Login sebagai: " + user.email + " • ADMIN";
+        adminContent.classList.remove("hidden");
+        await Promise.all([loadDistrik(), loadLaporan()]);
+      } catch (err) {
+        console.error("Gagal memverifikasi role admin:", err);
+        window.location.href = "index.html";
+      }
     });
 
     document.getElementById("btn-logout").addEventListener("click", async () => {
@@ -121,6 +149,7 @@
     document.getElementById("btn-batal-edit").addEventListener("click", resetForm);
 
     async function loadDistrik() {
+      if (!isAuthorizedAdmin) return;
       const snap = await getDocs(collection(db, "distrik"));
       cachedDistrik = snap.docs
         .map(d => ({ id: d.id, ...d.data() }))
@@ -170,6 +199,7 @@
 
     document.getElementById("form-distrik").addEventListener("submit", async (e) => {
       e.preventDefault();
+      if (!isAuthorizedAdmin) return;
       const editId = document.getElementById("edit_id").value;
       const payload = {
         kode_wilayah: document.getElementById("kode_wilayah").value.trim(),
@@ -190,6 +220,7 @@
     });
 
     async function loadLaporan() {
+      if (!isAuthorizedAdmin) return;
       const snap = await getDocs(collection(db, "laporan_warga"));
       const items = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       const container = document.getElementById("list-laporan");
@@ -199,20 +230,24 @@
         return;
       }
 
-      container.innerHTML = items.map(lap => `
-        <div class="p-3 rounded-lg border border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div>
-            <p class="font-bold text-slate-900">Distrik ${lap.nama_distrik || "-"} &bull; ${lap.kategori || "-"} (${lap.status || "Menunggu"})</p>
-            <p class="text-slate-700 mt-0.5">${lap.pesan || ""} &mdash; <em>oleh ${lap.nama_pelapor || "Anonim"}</em></p>
-          </div>
-          ${lap.status === "Menunggu" ? `
-            <div class="flex gap-2">
-              <button type="button" data-verif="${lap.id}" data-status="Disetujui" class="px-2.5 py-1 rounded bg-emerald-600 text-white font-semibold">Setujui</button>
-              <button type="button" data-verif="${lap.id}" data-status="Ditolak" class="px-2.5 py-1 rounded bg-rose-600 text-white font-semibold">Tolak</button>
+      container.innerHTML = items.map(lap => {
+        const statusText = lap.status || "Menunggu";
+        const isPending = statusText.toLowerCase() === "menunggu";
+        return `
+          <div class="p-3 rounded-lg border border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div>
+              <p class="font-bold text-slate-900">Distrik ${lap.nama_distrik || "-"} • ${lap.kategori || "-"} (${statusText})</p>
+              <p class="text-slate-700 mt-0.5">${lap.pesan || ""} — <em>oleh ${lap.nama_pelapor || "Anonim"}</em></p>
             </div>
-          ` : ""}
-        </div>
-      `).join("");
+            ${isPending ? `
+              <div class="flex gap-2">
+                <button type="button" data-verif="${lap.id}" data-status="Disetujui" class="px-2.5 py-1 rounded bg-emerald-600 text-white font-semibold">Setujui</button>
+                <button type="button" data-verif="${lap.id}" data-status="Ditolak" class="px-2.5 py-1 rounded bg-rose-600 text-white font-semibold">Tolak</button>
+              </div>
+            ` : ""}
+          </div>
+        `;
+      }).join("");
 
       container.querySelectorAll("[data-verif]").forEach(btn => {
         btn.addEventListener("click", async () => {
