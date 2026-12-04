@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dashboard Admin - WebGIS Merauke</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+  <header class="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between">
+    <div>
+      <h1 class="text-base font-bold text-slate-900">Dashboard Admin WebGIS Merauke</h1>
+      <p class="text-xs text-slate-500" id="admin-email">Memeriksa sesi login...</p>
+    </div>
+    <div class="flex items-center gap-3 text-xs font-semibold">
+      <a href="index.html" class="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700">Lihat Peta</a>
+      <button type="button" id="btn-logout" class="px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white">Logout</button>
+    </div>
+  </header>
+
+  <main class="max-w-6xl mx-auto p-6 space-y-6">
+    <!-- Form Tambah / Edit -->
+    <section class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-sm font-bold text-slate-900" id="form-title">Tambah Data Distrik Baru</h2>
+        <button type="button" id="btn-batal-edit" class="hidden text-xs text-slate-500 hover:underline">Batal Edit</button>
+      </div>
+      <form id="form-distrik" class="grid grid-cols-1 sm:grid-cols-6 gap-3 text-xs">
+        <input type="hidden" id="edit_id" value="">
+        <div class="sm:col-span-1">
+          <label class="block font-medium mb-1">Kode Wilayah</label>
+          <input type="text" id="kode_wilayah" required placeholder="93.01.xx" class="w-full px-3 py-2 rounded-lg border border-slate-300">
+        </div>
+        <div class="sm:col-span-2">
+          <label class="block font-medium mb-1">Nama Distrik</label>
+          <input type="text" id="nama_distrik" required class="w-full px-3 py-2 rounded-lg border border-slate-300">
+        </div>
+        <div class="sm:col-span-1">
+          <label class="block font-medium mb-1">Luas (km²)</label>
+          <input type="number" step="0.01" id="luas_km2" required class="w-full px-3 py-2 rounded-lg border border-slate-300">
+        </div>
+        <div class="sm:col-span-1">
+          <label class="block font-medium mb-1">Kampung</label>
+          <input type="number" id="jml_kampung" required value="0" class="w-full px-3 py-2 rounded-lg border border-slate-300">
+        </div>
+        <div class="sm:col-span-1">
+          <label class="block font-medium mb-1">Kelurahan</label>
+          <input type="number" id="jml_kelurahan" required value="0" class="w-full px-3 py-2 rounded-lg border border-slate-300">
+        </div>
+        <div class="sm:col-span-5">
+          <label class="block font-medium mb-1">Keterangan</label>
+          <input type="text" id="keterangan" class="w-full px-3 py-2 rounded-lg border border-slate-300">
+        </div>
+        <div class="sm:col-span-1 flex items-end">
+          <button type="submit" class="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold">Simpan</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Tabel CRUD Distrik -->
+    <section class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+      <div class="p-4 border-b border-slate-200 flex items-center justify-between">
+        <h2 class="text-sm font-bold text-slate-900">Data Luas Wilayah Distrik Kabupaten Merauke (Firestore)</h2>
+        <span class="text-xs text-slate-500" id="total-distrik-info">Memuat...</span>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs border-collapse">
+          <thead class="bg-slate-50 border-b border-slate-200 text-slate-600">
+            <tr>
+              <th class="py-3 px-4">Kode</th>
+              <th class="py-3 px-4">Nama Distrik</th>
+              <th class="py-3 px-4 text-right">Luas (km²)</th>
+              <th class="py-3 px-4 text-right">Kampung</th>
+              <th class="py-3 px-4 text-right">Kelurahan</th>
+              <th class="py-3 px-4 text-center">Aksi</th>
+            </tr>
+          </thead>
+          <tbody id="tbody-distrik" class="divide-y divide-slate-100"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Verifikasi Laporan Warga -->
+    <section class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-3">
+      <h2 class="text-sm font-bold text-slate-900">Laporan / Koreksi dari Masyarakat</h2>
+      <div id="list-laporan" class="space-y-2 text-xs text-slate-500">Memuat laporan...</div>
+    </section>
+  </main>
+
+  <script type="module">
+    import { auth, db } from "./firebase-config.js";
+    import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
+    import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+
+    let cachedDistrik = [];
+
+    onAuthStateChanged(auth, (user) => {
+      if (!user) {
+        window.location.href = "login.html";
+        return;
+      }
+      document.getElementById("admin-email").textContent = "Login sebagai: " + user.email;
+      loadDistrik();
+      loadLaporan();
+    });
+
+    document.getElementById("btn-logout").addEventListener("click", async () => {
+      await signOut(auth);
+      window.location.href = "login.html";
+    });
+
+    function resetForm() {
+      document.getElementById("edit_id").value = "";
+      document.getElementById("form-title").textContent = "Tambah Data Distrik Baru";
+      document.getElementById("btn-batal-edit").classList.add("hidden");
+      document.getElementById("form-distrik").reset();
+      document.getElementById("jml_kampung").value = 0;
+      document.getElementById("jml_kelurahan").value = 0;
+    }
+
+    document.getElementById("btn-batal-edit").addEventListener("click", resetForm);
+
+    async function loadDistrik() {
+      const snap = await getDocs(collection(db, "distrik"));
+      cachedDistrik = snap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => (a.nama_distrik || "").localeCompare(b.nama_distrik || ""));
+
+      document.getElementById("total-distrik-info").textContent = `${cachedDistrik.length} Distrik`;
+      const tbody = document.getElementById("tbody-distrik");
+      tbody.innerHTML = cachedDistrik.map(row => `
+        <tr class="hover:bg-slate-50">
+          <td class="py-2.5 px-4 font-mono">${row.kode_wilayah || ""}</td>
+          <td class="py-2.5 px-4 font-semibold">${row.nama_distrik || ""}</td>
+          <td class="py-2.5 px-4 text-right font-semibold">${Number(row.luas_km2 || 0).toLocaleString("id-ID", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+          <td class="py-2.5 px-4 text-right">${Number(row.jml_kampung || 0)}</td>
+          <td class="py-2.5 px-4 text-right">${Number(row.jml_kelurahan || 0)}</td>
+          <td class="py-2.5 px-4 text-center space-x-2">
+            <button type="button" data-edit="${row.id}" class="text-sky-600 hover:underline font-semibold">Edit</button>
+            <button type="button" data-hapus="${row.id}" class="text-rose-600 hover:underline font-semibold">Hapus</button>
+          </td>
+        </tr>
+      `).join("");
+
+      tbody.querySelectorAll("[data-edit]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const item = cachedDistrik.find(x => x.id === btn.dataset.edit);
+          if (!item) return;
+          document.getElementById("edit_id").value = item.id;
+          document.getElementById("kode_wilayah").value = item.kode_wilayah || "";
+          document.getElementById("nama_distrik").value = item.nama_distrik || "";
+          document.getElementById("luas_km2").value = item.luas_km2 ?? "";
+          document.getElementById("jml_kampung").value = item.jml_kampung ?? 0;
+          document.getElementById("jml_kelurahan").value = item.jml_kelurahan ?? 0;
+          document.getElementById("keterangan").value = item.keterangan || "";
+          document.getElementById("form-title").textContent = "Edit Data Distrik: " + item.nama_distrik;
+          document.getElementById("btn-batal-edit").classList.remove("hidden");
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        });
+      });
+
+      tbody.querySelectorAll("[data-hapus]").forEach(btn => {
+        btn.addEventListener("click", async () => {
+          if (!confirm("Hapus data distrik ini?")) return;
+          await deleteDoc(doc(db, "distrik", btn.dataset.hapus));
+          loadDistrik();
+        });
+      });
+    }
+
+    document.getElementById("form-distrik").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const editId = document.getElementById("edit_id").value;
+      const payload = {
+        kode_wilayah: document.getElementById("kode_wilayah").value.trim(),
+        nama_distrik: document.getElementById("nama_distrik").value.trim(),
+        luas_km2: parseFloat(document.getElementById("luas_km2").value) || 0,
+        jml_kampung: parseInt(document.getElementById("jml_kampung").value, 10) || 0,
+        jml_kelurahan: parseInt(document.getElementById("jml_kelurahan").value, 10) || 0,
+        keterangan: document.getElementById("keterangan").value.trim()
+      };
+
+      if (editId) {
+        await updateDoc(doc(db, "distrik", editId), payload);
+      } else {
+        await addDoc(collection(db, "distrik"), payload);
+      }
+      resetForm();
+      loadDistrik();
+    });
+
+    async function loadLaporan() {
+      const snap = await getDocs(collection(db, "laporan_warga"));
+      const items = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      const container = document.getElementById("list-laporan");
+
+      if (items.length === 0) {
+        container.innerHTML = "<p class='text-slate-500'>Belum ada laporan dari warga.</p>";
+        return;
+      }
+
+      container.innerHTML = items.map(lap => `
+        <div class="p-3 rounded-lg border border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div>
+            <p class="font-bold text-slate-900">Distrik ${lap.nama_distrik || "-"} &bull; ${lap.kategori || "-"} (${lap.status || "Menunggu"})</p>
+            <p class="text-slate-700 mt-0.5">${lap.pesan || ""} &mdash; <em>oleh ${lap.nama_pelapor || "Anonim"}</em></p>
+          </div>
+          ${lap.status === "Menunggu" ? `
+            <div class="flex gap-2">
+              <button type="button" data-verif="${lap.id}" data-status="Disetujui" class="px-2.5 py-1 rounded bg-emerald-600 text-white font-semibold">Setujui</button>
+              <button type="button" data-verif="${lap.id}" data-status="Ditolak" class="px-2.5 py-1 rounded bg-rose-600 text-white font-semibold">Tolak</button>
+            </div>
+          ` : ""}
+        </div>
+      `).join("");
+
+      container.querySelectorAll("[data-verif]").forEach(btn => {
+        btn.addEventListener("click", async () => {
+          await updateDoc(doc(db, "laporan_warga", btn.dataset.verif), { status: btn.dataset.status });
+          loadLaporan();
+        });
+      });
+    }
+  </script>
+</body>
+</html>

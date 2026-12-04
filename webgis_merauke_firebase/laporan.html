@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Laporan Warga - WebGIS Merauke</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+</head>
+<body class="bg-slate-100 min-h-screen flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl shadow-lg border border-slate-200 max-w-lg w-full p-6 space-y-4">
+    <div class="flex items-center justify-between">
+      <h1 class="text-base font-bold text-slate-900">Kirim Laporan / Koreksi Data</h1>
+      <a href="index.html" class="text-xs text-emerald-600 hover:underline font-semibold">&larr; Kembali ke Peta</a>
+    </div>
+
+    <div id="alert-box" class="hidden p-3 rounded-lg text-xs"></div>
+
+    <form id="form-laporan" class="space-y-3 text-xs">
+      <div>
+        <label class="block font-medium mb-1">Nama Pelapor</label>
+        <input type="text" id="nama_pelapor" required class="w-full px-3 py-2 rounded-lg border border-slate-300">
+      </div>
+      <div>
+        <label class="block font-medium mb-1">Distrik Terkait</label>
+        <select id="nama_distrik" required class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white">
+          <option value="">Memuat daftar distrik...</option>
+        </select>
+      </div>
+      <div>
+        <label class="block font-medium mb-1">Kategori</label>
+        <select id="kategori" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white">
+          <option value="Koreksi Luas Wilayah">Koreksi Luas Wilayah</option>
+          <option value="Pembaruan Jumlah Kampung">Pembaruan Jumlah Kampung</option>
+          <option value="Keterangan Batas Wilayah">Keterangan Batas Wilayah</option>
+        </select>
+      </div>
+      <div>
+        <label class="block font-medium mb-1">Detail Pesan</label>
+        <textarea id="pesan" rows="3" required class="w-full px-3 py-2 rounded-lg border border-slate-300"></textarea>
+      </div>
+      <button type="submit" id="btn-submit" class="w-full py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold">Kirim Laporan</button>
+    </form>
+  </div>
+
+  <script type="module">
+    import { db, INITIAL_DISTRIK } from "./firebase-config.js";
+    import { collection, getDocs, addDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+
+    const selectDistrik = document.getElementById("nama_distrik");
+    const alertBox = document.getElementById("alert-box");
+
+    async function populateDistrik() {
+      let names = [];
+      try {
+        const snap = await getDocs(collection(db, "distrik"));
+        if (!snap.empty) {
+          names = snap.docs.map(d => d.data().nama_distrik).filter(Boolean);
+        }
+      } catch (e) {}
+      if (names.length === 0) {
+        names = INITIAL_DISTRIK.map(d => d.nama_distrik);
+      }
+      names.sort((a, b) => a.localeCompare(b));
+      selectDistrik.innerHTML = names.map(n => `<option value="${n}">Distrik ${n}</option>`).join("");
+    }
+
+    document.getElementById("form-laporan").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("btn-submit");
+      btn.disabled = true;
+      btn.textContent = "Mengirim...";
+
+      try {
+        await addDoc(collection(db, "laporan_warga"), {
+          nama_pelapor: document.getElementById("nama_pelapor").value.trim(),
+          nama_distrik: selectDistrik.value,
+          kategori: document.getElementById("kategori").value,
+          pesan: document.getElementById("pesan").value.trim(),
+          status: "Menunggu",
+          created_at: serverTimestamp()
+        });
+        alertBox.className = "p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800";
+        alertBox.textContent = "Laporan Anda berhasil dikirim ke Firebase dan menunggu verifikasi Admin.";
+        alertBox.classList.remove("hidden");
+        e.target.reset();
+      } catch (err) {
+        alertBox.className = "p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700";
+        alertBox.textContent = "Gagal mengirim laporan: " + err.message;
+        alertBox.classList.remove("hidden");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Kirim Laporan";
+      }
+    });
+
+    populateDistrik();
+  </script>
+</body>
+</html>
